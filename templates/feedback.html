@@ -1,0 +1,202 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ShopEase | Feedback Dashboard</title>
+
+    <style>
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            padding: 30px;
+            font-family: Arial, sans-serif;
+            background: #f3f6fb;
+            color: #1e293b;
+        }
+
+        .container {
+            max-width: 1450px;
+            margin: auto;
+        }
+
+        h1 { margin-bottom: 8px; }
+
+        .subtitle {
+            color: #64748b;
+            margin-bottom: 28px;
+        }
+
+        .cards {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 18px;
+            margin-bottom: 30px;
+        }
+
+        .card {
+            background: white;
+            padding: 24px;
+            border-radius: 12px;
+            box-shadow: 0 3px 12px #0000000c;
+        }
+
+        .card p {
+            color: #64748b;
+            margin: 0 0 12px;
+        }
+
+        .card h2 {
+            font-size: 32px;
+            margin: 0;
+        }
+
+        .good { color: #15803d; }
+        .bad { color: #dc2626; }
+        .neutral { color: #d97706; }
+
+        .table-box {
+            background: white;
+            padding: 24px;
+            border-radius: 12px;
+            overflow-x: auto;
+            box-shadow: 0 3px 12px #0000000c;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            min-width: 1100px;
+        }
+
+        th, td {
+            padding: 14px;
+            border: 1px solid #dbe2ea;
+            text-align: left;
+            vertical-align: top;
+        }
+
+        th {
+            background: #172554;
+            color: white;
+        }
+
+        tr:nth-child(even) {
+            background: #f8fafc;
+        }
+
+        .comment {
+            min-width: 260px;
+            white-space: normal;
+            line-height: 1.5;
+        }
+
+        .tag {
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-weight: bold;
+            display: inline-block;
+        }
+
+        .tag-good {
+            color: #166534;
+            background: #dcfce7;
+        }
+
+        .tag-bad {
+            color: #991b1b;
+            background: #fee2e2;
+        }
+
+        .tag-neutral {
+            color: #92400e;
+            background: #fef3c7;
+        }
+
+        @media (max-width: 800px) {
+            body { padding: 15px; }
+            .cards { grid-template-columns: repeat(2, 1fr); }
+        }
+    </style>
+</head>
+
+<body>
+<div class="container">
+
+    <h1>ShopEase Customer Feedback</h1>
+    <p class="subtitle">
+        Customer satisfaction and feedback management dashboard
+    </p>
+
+    <div class="cards">
+        <div class="card">
+            <p>Total Feedback</p>
+            <h2>{{ summary.total }}</h2>
+        </div>
+
+        <div class="card">
+            <p>Good Feedback</p>
+            <h2 class="good">{{ summary.good }}</h2>
+        </div>
+
+        <div class="card">
+            <p>Bad Feedback</p>
+            <h2 class="bad">{{ summary.bad }}</h2>
+        </div>
+
+        <div class="card">
+            <p>Neutral Feedback</p>
+            <h2 class="neutral">{{ summary.neutral }}</h2>
+        </div>
+    </div>
+
+    <div class="table-box">
+        <h2>Customer Feedback Details</h2>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Customer Name</th>
+                    <th>Email</th>
+                    <th>Order ID</th>
+                    <th>Rating</th>
+                    <th>Feedback</th>
+                    <th>Category</th>
+                    <th>Date</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for row in feedback %}
+                <tr>
+                    <td>{{ row.feedback_id }}</td>
+                    <td>{{ row.customer_name }}</td>
+                    <td>{{ row.email }}</td>
+                    <td>{{ row.order_id }}</td>
+                    <td>{{ row.rating }} / 5</td>
+                    <td class="comment">{{ row.feedback or "" }}</td>
+                    <td>
+                        <span class="tag
+                            {% if row.category == 'Good' %}tag-good
+                            {% elif row.category == 'Bad' %}tag-bad
+                            {% else %}tag-neutral{% endif %}">
+                            {{ row.category }}
+                        </span>
+                    </td>
+                    <td>{{ row.created_at }}</td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="8">No feedback records found.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+</div>
+</body>
+</html>
