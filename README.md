@@ -23,7 +23,8 @@ database.
    uv run streamlit run streamlit_app.py
    ```
 
-The app creates a local SQLite database and sample data when none exists.
+The app uses the committed `shopease.db` database. If the database is missing,
+it creates a local SQLite database and sample data.
 
 ## Deploy to Streamlit Cloud
 
@@ -36,6 +37,7 @@ The app creates a local SQLite database and sample data when none exists.
    GROQ_API_KEY = "your-real-api-key"
    ```
 
-5. Deploy the app.
+5. Deploy the app. The repository includes `shopease.db`, so the deployed app
+   starts with the same customer, order, refund, and ticket data.
 
 `GROQ_MODEL` is optional. It defaults to `openai/gpt-oss-20b`.
