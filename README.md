@@ -38,4 +38,4 @@ The app creates a local SQLite database and sample data when none exists.
 
 5. Deploy the app.
 
-`GROQ_MODEL` is optional. It defaults to `llama-3.3-70b-versatile`.
+`GROQ_MODEL` is optional. It defaults to `openai/gpt-oss-20b`.

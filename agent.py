@@ -19,7 +19,7 @@ if not api_key:
 
 client = Groq(api_key=api_key)
 
-MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 
 CONFIRMATION_REQUIRED = {
     "issue_refund",
