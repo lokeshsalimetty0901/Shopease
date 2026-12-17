@@ -12,3 +12,5 @@ wheels/
 .env
 shopease.db
 database_exports/*.csv
+
+.streamlit/secrets.toml
