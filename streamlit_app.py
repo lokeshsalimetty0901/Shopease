@@ -1,7 +1,5 @@
 
 import os
-import json
-
 import streamlit as st
 from dotenv import load_dotenv
 
@@ -70,16 +68,10 @@ except Exception as error:
 # SESSION STATE
 # --------------------------------------------------
 
-if "messages" not in st.session_state:
-    st.session_state.messages = [
-        {
-            "role": "system",
-            "content": agent.SYSTEM_PROMPT
-        }
-    ]
+if "agent_workflow" not in st.session_state:
+    st.session_state.agent_workflow = agent.create_workflow()
 
-if "pending_action" not in st.session_state:
-    st.session_state.pending_action = None
+workflow = st.session_state.agent_workflow
 
 # --------------------------------------------------
 # PAGE HEADER
@@ -124,161 +116,18 @@ with st.sidebar:
         "when testing order-related requests."
     )
 
-    if st.button("Clear conversation", use_container_width=True):
-        st.session_state.messages = [
-            {
-                "role": "system",
-                "content": agent.SYSTEM_PROMPT
-            }
-        ]
-        st.session_state.pending_action = None
+    if st.button(
+        "Clear conversation",
+        width="stretch"
+    ):
+        st.session_state.agent_workflow.reset()
         st.rerun()
-
-# --------------------------------------------------
-# TOOL EXECUTION
-# --------------------------------------------------
-
-CONFIRMATION_REQUIRED = {
-    "issue_refund",
-    "cancel_order",
-    "claim_warranty"
-}
-
-
-def execute_tool(tool_name, arguments):
-    if tool_name not in agent.TOOL_FUNCTIONS:
-        return {
-            "success": False,
-            "message": "Unknown tool."
-        }
-
-    try:
-        return agent.run_tool(tool_name, arguments)
-    except Exception as error:
-        return {
-            "success": False,
-            "message": str(error)
-        }
-
-
-def process_tool_calls(tool_calls, start_index=0):
-
-    for index in range(start_index, len(tool_calls)):
-
-        call = tool_calls[index]
-
-        tool_name = call["function"]["name"]
-
-        arguments = json.loads(
-            call["function"]["arguments"]
-        )
-
-        if tool_name in CONFIRMATION_REQUIRED:
-
-            st.session_state.pending_action = {
-                "call": call,
-                "tool_calls": tool_calls,
-                "next_index": index + 1,
-                "tool_name": tool_name,
-                "arguments": arguments
-            }
-
-            return False
-
-        result = execute_tool(tool_name, arguments)
-
-        st.session_state.messages.append({
-            "role": "tool",
-            "tool_call_id": call["id"],
-            "content": json.dumps(result, default=str)
-        })
-
-    return True
-
-
-# --------------------------------------------------
-# GROQ ASSISTANT RESPONSE
-# --------------------------------------------------
-
-def request_assistant_response():
-
-    while True:
-
-        response = agent.client.chat.completions.create(
-            model=agent.MODEL,
-            messages=st.session_state.messages,
-            tools=agent.TOOL_SCHEMAS,
-            tool_choice="auto",
-            temperature=0.2
-        )
-
-        assistant_message = response.choices[0].message
-
-        message_data = assistant_message.model_dump(
-            exclude_none=True
-        )
-
-        st.session_state.messages.append(message_data)
-
-        tool_calls = message_data.get("tool_calls", [])
-
-        if not tool_calls:
-            return
-
-        completed = process_tool_calls(tool_calls)
-
-        if not completed:
-            return
-
-
-def approve_pending_action(approved):
-
-    pending = st.session_state.pending_action
-
-    if not pending:
-        return
-
-    call = pending["call"]
-
-    if approved:
-        result = execute_tool(
-            pending["tool_name"],
-            pending["arguments"]
-        )
-    else:
-        result = {
-            "success": False,
-            "message": (
-                "Action cancelled because customer "
-                "confirmation was not received."
-            )
-        }
-
-    st.session_state.messages.append({
-        "role": "tool",
-        "tool_call_id": call["id"],
-        "content": json.dumps(result, default=str)
-    })
-
-    tool_calls = pending["tool_calls"]
-    next_index = pending["next_index"]
-
-    st.session_state.pending_action = None
-
-    completed = process_tool_calls(
-        tool_calls,
-        next_index
-    )
-
-    if completed:
-        request_assistant_response()
-
 
 # --------------------------------------------------
 # DISPLAY CHAT HISTORY
 # --------------------------------------------------
 
-for message in st.session_state.messages:
+for message in workflow.messages:
 
     if message["role"] not in ("user", "assistant"):
         continue
@@ -295,7 +144,7 @@ for message in st.session_state.messages:
 # CUSTOMER CONFIRMATION
 # --------------------------------------------------
 
-pending = st.session_state.pending_action
+pending = workflow.pending_action
 
 if pending:
 
@@ -316,11 +165,11 @@ if pending:
         if st.button(
             "Confirm action",
             type="primary",
-            use_container_width=True
+            width="stretch"
         ):
             try:
                 with st.spinner("Processing confirmed action..."):
-                    approve_pending_action(True)
+                    workflow.approve_pending_action(True)
             except Exception as error:
                 st.error(f"Action failed: {error}")
 
@@ -329,10 +178,10 @@ if pending:
     with col2:
         if st.button(
             "Cancel action",
-            use_container_width=True
+            width="stretch"
         ):
             try:
-                approve_pending_action(False)
+                workflow.approve_pending_action(False)
             except Exception as error:
                 st.error(f"Could not cancel action: {error}")
 
@@ -342,7 +191,7 @@ if pending:
 # CUSTOMER CHAT INPUT
 # --------------------------------------------------
 
-if not st.session_state.pending_action:
+if not workflow.pending_action:
 
     user_input = st.chat_input(
         "How can ShopEase help you today?"
@@ -350,17 +199,14 @@ if not st.session_state.pending_action:
 
     if user_input:
 
-        st.session_state.messages.append({
-            "role": "user",
-            "content": user_input
-        })
+        workflow.add_user_message(user_input)
 
         try:
             with st.spinner("ShopEase is thinking..."):
-                request_assistant_response()
+                workflow.run()
 
         except Exception as error:
-            st.session_state.messages.append({
+            workflow.messages.append({
                 "role": "assistant",
                 "content": f"Sorry, an error occurred: {error}"
             })

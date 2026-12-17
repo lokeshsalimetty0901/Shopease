@@ -1,10 +1,12 @@
 
 import os
 import json
+from typing import Callable
+
 from dotenv import load_dotenv
 from groq import Groq
 
-from tools import TOOL_FUNCTIONS, run_tool
+from tools import run_tool
 
 load_dotenv()
 
@@ -17,7 +19,13 @@ if not api_key:
 
 client = Groq(api_key=api_key)
 
-MODEL = "openai/gpt-oss-120b"
+MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+
+CONFIRMATION_REQUIRED = {
+    "issue_refund",
+    "cancel_order",
+    "claim_warranty"
+}
 
 
 def build_tool_schemas():
@@ -208,15 +216,165 @@ Important rules:
 """
 
 
+def normalize_tool_name(name):
+    """Remove channel markers that some Groq models leak into tool names."""
+
+    if "<|channel|>" in name:
+        name = name.split("<|channel|>", 1)[0]
+
+    return name.strip()
+
+
+class AgentWorkflow:
+    def __init__(
+        self,
+        groq_client=None,
+        model=MODEL,
+        system_prompt=SYSTEM_PROMPT
+    ):
+        self.client = groq_client or client
+        self.model = model
+        self.messages = [
+            {"role": "system", "content": system_prompt}
+        ]
+        self.pending_action = None
+
+    def reset(self):
+        self.messages = [
+            {
+                "role": "system",
+                "content": SYSTEM_PROMPT
+            }
+        ]
+        self.pending_action = None
+
+    def add_user_message(self, content):
+        self.messages.append({
+            "role": "user",
+            "content": content
+        })
+
+    def _request_assistant_response(self):
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=self.messages,
+            tools=TOOL_SCHEMAS,
+            tool_choice="auto",
+            temperature=0.2
+        )
+
+        assistant_message = response.choices[0].message
+        message_data = assistant_message.model_dump(exclude_none=True)
+        self.messages.append(message_data)
+
+        return message_data
+
+    def _append_tool_result(self, call, result):
+        self.messages.append({
+            "role": "tool",
+            "tool_call_id": call["id"],
+            "content": json.dumps(result, default=str)
+        })
+
+    def _process_tool_calls(
+        self,
+        tool_calls,
+        start_index,
+        tool_executor
+    ):
+        for index in range(start_index, len(tool_calls)):
+            call = tool_calls[index]
+            raw_name = call["function"]["name"]
+            tool_name = normalize_tool_name(raw_name)
+            arguments = json.loads(
+                call["function"]["arguments"]
+            )
+
+            if tool_name in CONFIRMATION_REQUIRED:
+                self.pending_action = {
+                    "call": call,
+                    "tool_calls": tool_calls,
+                    "next_index": index + 1,
+                    "tool_name": tool_name,
+                    "arguments": arguments
+                }
+                return False
+
+            result = tool_executor(tool_name, arguments)
+            self._append_tool_result(call, result)
+
+        return True
+
+    def run(self, tool_executor: Callable = run_tool):
+        while True:
+            message_data = self._request_assistant_response()
+            tool_calls = message_data.get("tool_calls", [])
+
+            if not tool_calls:
+                return message_data
+
+            completed = self._process_tool_calls(
+                tool_calls,
+                start_index=0,
+                tool_executor=tool_executor
+            )
+
+            if not completed:
+                return None
+
+    def approve_pending_action(
+        self,
+        approved,
+        tool_executor: Callable = run_tool
+    ):
+        pending = self.pending_action
+
+        if not pending:
+            return
+
+        call = pending["call"]
+
+        if approved:
+            result = tool_executor(
+                pending["tool_name"],
+                pending["arguments"]
+            )
+        else:
+            result = {
+                "success": False,
+                "message": (
+                    "Action cancelled because customer "
+                    "confirmation was not received."
+                )
+            }
+
+        self._append_tool_result(call, result)
+
+        tool_calls = pending["tool_calls"]
+        next_index = pending["next_index"]
+        self.pending_action = None
+
+        completed = self._process_tool_calls(
+            tool_calls,
+            start_index=next_index,
+            tool_executor=tool_executor
+        )
+
+        if completed:
+            self.run(tool_executor=tool_executor)
+
+
+def create_workflow():
+    return AgentWorkflow()
+
+
 def chat():
     print("\n================================")
     print("       SHOP EASE AI SUPPORT")
     print("================================")
     print("Type 'exit' to stop.\n")
 
-    messages = [
-        {"role": "system", "content": SYSTEM_PROMPT}
-    ]
+    workflow = create_workflow()
 
     while True:
         user_input = input("Customer: ").strip()
@@ -228,88 +386,29 @@ def chat():
         if not user_input:
             continue
 
-        messages.append({
-            "role": "user",
-            "content": user_input
-        })
+        workflow.add_user_message(user_input)
 
         try:
-            response = client.chat.completions.create(
-                model=MODEL,
-                messages=messages,
-                tools=TOOL_SCHEMAS,
-                tool_choice="auto",
-                temperature=0.2
-            )
+            workflow.run()
 
-            assistant_message = response.choices[0].message
-            messages.append(assistant_message)
+            while workflow.pending_action:
+                pending = workflow.pending_action
+                print("\nCUSTOMER CONFIRMATION REQUIRED")
+                print("Action:", pending["tool_name"])
 
-            while assistant_message.tool_calls:
-                for tool_call in assistant_message.tool_calls:
-                    tool_name = tool_call.function.name
-                    arguments = json.loads(
-                        tool_call.function.arguments
-                    )
+                for key, value in pending["arguments"].items():
+                    print(f"{key}: {value}")
 
-                    print(f"\n[Calling tool: {tool_name}]")
+                confirmation = input(
+                    "\nDo you explicitly confirm this action? (yes/no): "
+                ).strip().lower()
 
-                    if tool_name not in TOOL_FUNCTIONS:
-                        result = {
-                            "success": False,
-                            "message": "Unknown tool."
-                        }
-
-                    elif tool_name in {
-                        "issue_refund",
-                        "cancel_order",
-                        "claim_warranty"
-                    }:
-                        print("\nCUSTOMER CONFIRMATION REQUIRED")
-                        print("Action:", tool_name)
-
-                        for key, value in arguments.items():
-                            print(f"{key}: {value}")
-
-                        confirmation = input(
-                            "\nDo you explicitly confirm this action? (yes/no): "
-                        ).strip().lower()
-
-                        if confirmation == "yes":
-                            result = run_tool(tool_name, arguments)
-                        else:
-                            result = {
-                                "success": False,
-                                "message": (
-                                    "Action cancelled because customer "
-                                    "confirmation was not received."
-                                )
-                            }
-
-                    else:
-                        result = run_tool(tool_name, arguments)
-
-                    messages.append({
-                        "role": "tool",
-                        "tool_call_id": tool_call.id,
-                        "content": json.dumps(
-                            result,
-                            default=str
-                        )
-                    })
-
-                response = client.chat.completions.create(
-                    model=MODEL,
-                    messages=messages,
-                    tools=TOOL_SCHEMAS,
-                    tool_choice="auto",
-                    temperature=0.2
+                workflow.approve_pending_action(
+                    confirmation == "yes"
                 )
 
-                assistant_message = response.choices[0].message
-                messages.append(assistant_message)
-
-            print("\nShopEase:", assistant_message.content or "")
+            assistant_message = workflow.messages[-1]
+            print("\nShopEase:", assistant_message.get("content") or "")
             print()
 
         except Exception as error:
